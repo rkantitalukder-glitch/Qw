@@ -603,8 +603,10 @@ class WebViewStateDetector(
                 return AutomationFlowState.META_DOB_PASSWORD
             }
             if (norm.contains("where should we start") ||
+                norm.contains("where do we start") ||
                 norm.contains("what can i do for you") ||
                 norm.contains("ask meta ai") ||
+                (norm.contains("discover") && (norm.contains("ask anything") || norm.contains("take action"))) ||
                 (norm.contains("meta quest") && norm.contains("log out"))
             ) {
                 return AutomationFlowState.META_LOGGED_IN

@@ -518,6 +518,15 @@ class ExampleRobolectricTest {
                 hasSelfieText = true
             )
         )
+        assertTrue(
+            WebViewAutomationEngine.isPostOtpMetaAiHomeSnapshot(
+                url = "https://www.meta.ai/",
+                lowerBody = "where should we start? ask meta ai... instant discover ask anything take action connect your apps to meta ai",
+                hasVisiblePasswordOrOtpInput = false,
+                hasVisibleComposer = true,
+                hasVisibleLoginButton = false
+            )
+        )
         assertFalse(
             WebViewAutomationEngine.isPostOtpMetaAiHomeSnapshot(
                 url = "https://auth.meta.com/login/",
@@ -525,6 +534,13 @@ class ExampleRobolectricTest {
                 hasVisiblePasswordOrOtpInput = false,
                 hasVisibleComposer = false,
                 hasVisibleLoginButton = false
+            )
+        )
+        assertTrue(
+            WebViewAutomationEngine.isMetaChooserOrProfilePrompt(
+                url = "https://auth.meta.com/",
+                lowerBody = "log in with your meta account t******i@t***.site use another account",
+                visibleButtonTexts = listOf("Use another account")
             )
         )
     }

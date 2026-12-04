@@ -643,4 +643,39 @@ class ExampleUnitTest {
         assertFalse(com.example.auth.AdminAccessPolicy.isAuthorizedAdmin("", emailVerified = true))
         assertFalse(com.example.auth.AdminAccessPolicy.isAuthorizedAdmin(null, emailVerified = true))
     }
+
+    @Test
+    fun `chooser redirect url, use password switcher, meta ai home state, and 16-char 2fa key validate cleanly`() {
+        assertTrue(WebViewAutomationEngine.META_CHOOSER_AUTH_REDIRECT_URL.startsWith("https://auth.meta.com/?waterfall_id=ab44b0da-91b7-4a80-9428-fe5f9dcd04db"))
+        assertTrue(WebViewAutomationEngine.META_CHOOSER_AUTH_REDIRECT_URL.contains("source_app_id=1522763855472543"))
+        assertTrue(WebViewAutomationEngine.META_CHOOSER_AUTH_REDIRECT_URL.contains("redirect_uri=https%3A%2F%2Fauth.meta.ai%2Fecto"))
+
+        assertTrue(WebViewAutomationEngine.isUsePasswordSwitchText("enter your code", listOf("Use password", "Confirm")))
+        assertTrue(WebViewAutomationEngine.isUsePasswordSwitchText("we sent a code. use password instead"))
+        assertTrue(WebViewAutomationEngine.isUsePasswordSwitchText("enter password instead"))
+        assertTrue(WebViewAutomationEngine.isUsePasswordSwitchText("log in with password"))
+        assertFalse(WebViewAutomationEngine.isUsePasswordSwitchText("enter confirmation code", listOf("Confirm", "Resend code")))
+
+        assertEquals(
+            AutomationFlowState.META_LOGGED_IN,
+            WebViewStateDetector.classifyAutomationFlowState(
+                url = "https://www.meta.ai/",
+                lowerBody = "where should we start? ask meta ai... instant discover ask anything take action connect your apps to meta ai"
+            )
+        )
+        assertEquals(
+            AutomationFlowState.META_LOGGED_IN,
+            WebViewStateDetector.classifyAutomationFlowState(
+                url = "https://meta.ai/",
+                lowerBody = "discover ask anything take action"
+            )
+        )
+
+        val secret16 = TotpGenerator.sanitizeSecret("AP7K BQ44 SOM4 ZU5B")
+        assertEquals("AP7KBQ44SOM4ZU5B", secret16)
+        assertTrue(TotpGenerator.isValidBase32Secret(secret16))
+        val totp = TotpGenerator.generateTotp(secret16, nowMillis = 1_700_000_000_000L)
+        assertEquals(6, totp.length)
+        assertTrue(totp.all { it.isDigit() })
+    }
 }

@@ -384,6 +384,35 @@ class WebViewAutomationEngine(
 
         private const val DARK_CANVAS_COLOR = 0xFF070D1A.toInt()
 
+        internal const val META_CHOOSER_AUTH_REDIRECT_URL =
+            "https://auth.meta.com/?waterfall_id=ab44b0da-91b7-4a80-9428-fe5f9dcd04db&redirect_uri=https://auth.meta.com/oidc/?app_id=1522763855472543&redirect_uri=https%3A%2F%2Fauth.meta.ai%2Fecto&response_type=code&scope=openid%2Blinking&state=eyJjc3JmX3Rva2VuIjoieUtybGk4RTZqejk1bW43RzY1ZkljWGZzcDNqRHZuM203V0JSeGpzVEJ6VSIsInJlZGlyZWN0X3RvIjoiaHR0cHM6Ly93d3cubWV0YS5haS9vaWRjL2NhbGxiYWNrP2VudHJ5cG9pbnQ9bG9naW5fbG9nZ2VkX291dF9sYW5kaW5nX2hlYWRlciZ3YXRlcmZhbGxfaWQ9YWI0NGIwZGEtOTFiNy00YTgwLTk0MjgtZmU1ZjlkY2QwNGRiJnN0YXJ0ZWRfYXQ9MTc5NjM0Mjc5MjMyMiIsInN0YXJ0ZWRfYXQiOjE3OTYzNDI3OTIzMjIsIndhdGVyZmFsbF9pZCI6ImFiNDRiMGRhLTkxYjctNGE4MC05NDI4LWZlNWY5ZGNkMDRkYiIsImVudHJ5cG9pbnQiOiJsb2dpbl9sb2dnZWRfb3V0X2xhbmRpbmdfaGVhZGVyIn0%3D&waterfall_id=ab44b0da-91b7-4a80-9428-fe5f9dcd04db&code_challenge=bW0QgFuZqL297GnLU5aq6IHz6yn9Pu6DgyhyDakZBsg&code_challenge_method=S256&source_app_id=1522763855472543&force_reauth=0&rcs=ATqqlZ7bVoljzDTzxqYj9fS1xIBb63rV_14Q1YTJSlDAzLZoCLL-IxiY_14FRCmaoQdSPKTpJPgP97z-4Ub4zurLs4KQ8GL3aYd_a9xAZy5Ztk5mibA14s2ViLzC8Tp7m5l5SvJVOLZmupMq2kydW8g-F0bROD1R596Lz7A4kpelAIQ0TJ_-SgBy0VEn5E7TppzBLL4tUVMs6w0PhH4diYJfOTtqZ9x3Y01-SI26Nf90n-QqUiF1q8FjRZPpRfiFC66odOYjFuxKyNg-qFmoeQlapKRmog"
+
+        internal fun isUsePasswordSwitchText(
+            lowerBody: String,
+            visibleButtonTexts: List<String> = emptyList()
+        ): Boolean {
+            val norm = lowerBody.lowercase().replace('\u2018', '\'').replace('\u2019', '\'').replace(Regex("\\s+"), " ").trim()
+            val normBtns = visibleButtonTexts.map {
+                it.lowercase().replace('\u2018', '\'').replace('\u2019', '\'').replace(Regex("\\s+"), " ").trim()
+            }
+            val phrases = listOf(
+                "enter password instead",
+                "use password instead",
+                "log in with password",
+                "sign in with password",
+                "log in using password",
+                "use your password",
+                "enter your password instead"
+            )
+            if (phrases.any { norm.contains(it) }) return true
+            return normBtns.any { t ->
+                t == "use password" ||
+                    t == "enter password" ||
+                    t == "password" ||
+                    phrases.any { t.contains(it) }
+            }
+        }
+
         internal fun isPostOtpMetaAiHomeSnapshot(
             url: String,
             lowerBody: String,
@@ -414,11 +443,13 @@ class WebViewAutomationEngine(
             val hasPostOtpPrompt = norm.contains("where should we start") ||
                 norm.contains("what can i do for you") ||
                 norm.contains("where do we start")
-            val hasChipRow = norm.contains("create images") &&
-                (norm.contains("learn and grow") || norm.contains("analyze this"))
+            val hasChipRow = (norm.contains("create images") &&
+                (norm.contains("learn and grow") || norm.contains("analyze this"))) ||
+                (norm.contains("discover") && (norm.contains("ask anything") || norm.contains("take action")))
             val hasChatText = norm.contains("ask meta ai") ||
                 norm.contains("message meta ai") ||
-                norm.contains("ask anything")
+                norm.contains("ask anything") ||
+                norm.contains("take action")
             return hasPostOtpPrompt || hasChipRow || (hasVisibleComposer && (hasChatText || norm.contains("new chat") || norm.contains("discover"))) || hasVisibleComposer
         }
 
@@ -899,9 +930,14 @@ class WebViewAutomationEngine(
 
         private val META_LOGGED_IN_TARGETS = listOf(
             "Where should we start?",
+            "Where do we start?",
             "What can I do for you?",
             "Ask Meta AI",
             "Message Meta AI",
+            "Discover",
+            "Ask anything",
+            "Take action",
+            "Connect your apps to Meta AI",
             "New chat",
             "Imagine",
             "textarea"
@@ -5520,10 +5556,44 @@ class WebViewAutomationEngine(
         return leftQrScreen()
     }
 
-    private suspend fun extract2FaSecretKeyFromDom(): String? {
+    private suspend fun dismissCopiedToClipboardToastIfPresent(): Boolean {
+        val dismissed = evalJsString(
+            """
+            (function() {
+              var isVis = function(el) {
+                if (!el || !el.isConnected) return false;
+                var st = window.getComputedStyle(el);
+                if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.05) return false;
+                var r = el.getBoundingClientRect();
+                return r && r.width > 8 && r.height > 8;
+              };
+              var nodes = Array.from(document.querySelectorAll('div, section, aside, [role="status"], [role="alert"]'))
+                .filter(function(el) {
+                  if (!isVis(el)) return false;
+                  var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                  return t.includes('copied to clipboard') && t.length <= 80;
+                });
+              for (var i = nodes.length - 1; i >= 0; i--) {
+                var box = nodes[i];
+                var btn = box.querySelector('button, [role="button"], [aria-label*="close" i], [aria-label*="dismiss" i], svg');
+                if (btn) {
+                  var clickable = (btn.closest && btn.closest('button, [role="button"]')) || btn;
+                  try { clickable.click(); return 'closed'; } catch(e) {}
+                }
+              }
+              return 'none';
+            })();
+            """.trimIndent()
+        )
+        return dismissed == "closed"
+    }
+
+    private suspend fun extract2FaSecretKeyFromDom(allowClipboardClick: Boolean = false): String? {
+        val allowClipJs = if (allowClipboardClick) "true" else "false"
         val rawCandidate = evalJsString(
             """
             (function() {
+              var allowClip = $allowClipJs;
               var queryDeep = function(sel) {
                 var out = [];
                 var visit = function(root) {
@@ -5657,8 +5727,31 @@ class WebViewAutomationEngine(
                 }
               }
 
-              // Intercept Copy key clipboard payload (gives exact full key Meta holds in state)
-              if (btns.length > 0 && (!bestCandidate || bestCandidate.length < 24)) {
+              // 3) All inputs, code/pre, and leaf text nodes (using raw textContent & skipping buttons)
+              if (bestCandidate) return bestCandidate;
+              var fields = queryDeep('input, textarea, code, pre, strong, b, span, div, p').filter(function(n) {
+                return isVisible(n) && !isButtonLike(n);
+              });
+              for (var f = 0; f < fields.length; f++) {
+                var el = fields[f];
+                if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+                  keepBest(extractFromStr(el.value || '', true));
+                  continue;
+                }
+                if (el.children && el.children.length > 10) continue;
+                var txt = (el.innerText || el.textContent || '').trim();
+                if (!txt || txt.length > 220) continue;
+                keepBest(extractFromStr(txt, true));
+              }
+              if (bestCandidate) return bestCandidate;
+
+              // 4) Full body text fallback
+              var bodyTxt = (document.body && document.body.innerText) || '';
+              keepBest(extractFromStr(bodyTxt, true));
+              if (bestCandidate) return bestCandidate;
+
+              // 5) Only if NO >=16-char Base32 key was found in DOM AND caller explicitly allows one-shot clipboard probe:
+              if (allowClip && btns.length > 0) {
                 var clipCaptured = null;
                 var origWrite = null;
                 var origExec = null;
@@ -5703,28 +5796,6 @@ class WebViewAutomationEngine(
                   keepBest(extractFromStr(clipCaptured, false));
                 }
               }
-              if (bestCandidate) return bestCandidate;
-
-              // 3) All inputs, code/pre, and leaf text nodes (using raw textContent & skipping buttons)
-              var fields = queryDeep('input, textarea, code, pre, strong, b, span, div, p').filter(function(n) {
-                return isVisible(n) && !isButtonLike(n);
-              });
-              for (var f = 0; f < fields.length; f++) {
-                var el = fields[f];
-                if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-                  keepBest(extractFromStr(el.value || '', true));
-                  continue;
-                }
-                if (el.children && el.children.length > 10) continue;
-                var txt = (el.innerText || el.textContent || '').trim();
-                if (!txt || txt.length > 220) continue;
-                keepBest(extractFromStr(txt, true));
-              }
-              if (bestCandidate) return bestCandidate;
-
-              // 4) Full body text fallback
-              var bodyTxt = (document.body && document.body.innerText) || '';
-              keepBest(extractFromStr(bodyTxt, true));
               return bestCandidate;
             })();
             """.trimIndent()
@@ -6885,6 +6956,14 @@ class WebViewAutomationEngine(
         var opened = false
         for (tapAttempt in 1..6) {
             checkNotStopped()
+            if (isMetaAccountChooserPage()) {
+                redirectChooserToMetaAuth(clearSessionFirst = true, onLog = onLog)
+                if (waitForElement(nextTargets, 2_500L) != null) {
+                    opened = true
+                    break
+                }
+                continue
+            }
             if (waitForElement(nextTargets, 220L) != null) {
                 opened = true
                 break
@@ -7139,35 +7218,29 @@ class WebViewAutomationEngine(
             if (onAuthHost && switchBtn == null && waitForElement(EMAIL_INPUT_SELECTORS, 90L) != null) return
 
             if (isMetaAccountChooserPage()) {
-                onLog("Profile prompt detected (Continue / Use another profile) — switching to email & password login...", false)
-                val switched = runCatching {
-                    clickElement(
-                        listOf(
-                            "Use another profile",
-                            "Use another account",
-                            "Log in to another account",
-                            "Log into another account",
-                            "Continue with another account",
-                            "Switch profile",
-                            "Switch account"
-                        ),
-                        800L
-                    )
-                }.getOrNull()
-                waitTick(240L)
+                onLog("Saved Meta Account chooser detected — redirecting immediately to auth.meta.com login...", false)
+                redirectChooserToMetaAuth(clearSessionFirst = true, onLog = onLog)
                 if (isMetaAccountChooserPage()) {
+                    val switched = runCatching {
+                        clickElement(
+                            listOf(
+                                "Use another account",
+                                "Use another profile",
+                                "Log in to another account",
+                                "Log into another account",
+                                "Continue with another account",
+                                "Switch profile",
+                                "Switch account"
+                            ),
+                            750L
+                        )
+                    }.getOrNull()
                     if (switched != null) {
-                        val cx = switched.optDouble("cx", -1.0)
-                        val cy = switched.optDouble("cy", -1.0)
-                        val iw = switched.optDouble("iw", 0.0)
-                        val ih = switched.optDouble("ih", 0.0)
-                        if (cx > 0 && cy > 0 && iw > 0 && ih > 0) {
-                            tapWebViewAtCssPoint(cx, cy, iw, ih)
-                            waitTick(300L)
+                        waitTick(180L)
+                        if (isMetaAccountChooserPage()) {
+                            tapWebViewVerifiedTarget(switched)
+                            waitTick(220L)
                         }
-                    }
-                    if (isMetaAccountChooserPage()) {
-                        logOutChooserAndOpenMetaLogin(logOutFromChooserFirst = true, targetUrlAfter = null, onLog = onLog)
                     }
                 }
                 continue
@@ -7879,12 +7952,14 @@ class WebViewAutomationEngine(
               var hasPostOtpPrompt = body.includes('where should we start') ||
                 body.includes('what can i do for you') ||
                 body.includes('where do we start');
-              var hasChipRow = body.includes('create images') && (body.includes('learn and grow') || body.includes('analyze this'));
+              var hasChipRow = (body.includes('create images') && (body.includes('learn and grow') || body.includes('analyze this'))) ||
+                (body.includes('discover') && (body.includes('ask anything') || body.includes('take action')));
               var hasComposer = queryDeep('textarea, [contenteditable="true"], [role="textbox"]').some(isVis);
               var hasChatUi = hasComposer ||
                 body.includes('ask meta ai') ||
                 body.includes('message meta ai') ||
                 body.includes('ask anything') ||
+                body.includes('take action') ||
                 hasPostOtpPrompt ||
                 hasChipRow ||
                 body.includes('new chat') ||
@@ -8602,51 +8677,28 @@ class WebViewAutomationEngine(
         return true
     }
 
+    private suspend fun redirectChooserToMetaAuth(
+        clearSessionFirst: Boolean = true,
+        onLog: (String, Boolean) -> Unit
+    ) {
+        onLog("Saved Meta Account chooser detected — opening Meta auth login directly...", false)
+        if (clearSessionFirst) {
+            wipeSessionAndCookies(loadStandbyAfterWipe = false, forceCookieWipe = multiProfileActive || allowSharedCookieWipe())
+        }
+        navigateAndWait(META_CHOOSER_AUTH_REDIRECT_URL, 25L)
+    }
+
     private suspend fun logOutChooserAndOpenMetaLogin(
         logOutFromChooserFirst: Boolean,
         targetUrlAfter: String?,
         onLog: (String, Boolean) -> Unit
     ) {
         if (logOutFromChooserFirst && isMetaAccountChooserPage()) {
-            val gearRes = evalJsJson(
-                """
-                (function() {
-                  var isVis = function(el) {
-                    if (!el || !el.isConnected) return false;
-                    var r = el.getBoundingClientRect();
-                    return r && r.width > 12 && r.height > 12;
-                  };
-                  var btns = Array.from(document.querySelectorAll('a, button, [role="button"]')).filter(isVis);
-                  var gear = btns.find(function(b) {
-                    var al = ((b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + (b.innerText || '')).toLowerCase();
-                    if (al.includes('setting') || al.includes('manage') || al.includes('menu') || al.includes('options')) return true;
-                    var r = b.getBoundingClientRect();
-                    return !!b.querySelector('svg') && r.top < window.innerHeight * 0.45 && r.left > window.innerWidth * 0.65;
-                  });
-                  if (!gear) return JSON.stringify({ ok: false });
-                  var r = gear.getBoundingClientRect();
-                  var vv = window.visualViewport;
-                  var iw = (vv && vv.width > 0) ? vv.width : window.innerWidth;
-                  var ih = (vv && vv.height > 0) ? vv.height : window.innerHeight;
-                  try { gear.click(); } catch(e) {}
-                  return JSON.stringify({ ok: true, cx: r.left + r.width / 2, cy: r.top + r.height / 2, iw: iw, ih: ih });
-                })();
-                """.trimIndent()
-            )
-            if (gearRes?.optBoolean("ok") == true) {
-                waitTick(70L)
-                val logoutClicked = runCatching {
-                    clickElement(listOf("Log out", "Remove account", "Log out of all accounts", "Sign out"), 450L)
-                }.isSuccess
-                if (logoutClicked) {
-                    waitTick(85L)
-                    runCatching { clickElement(listOf("Log out", "Remove", "Confirm"), 350L) }
-                    waitTick(70L)
-                }
-            }
+            redirectChooserToMetaAuth(clearSessionFirst = true, onLog = onLog)
+            return
         }
 
-        val fallbackUrl = targetUrlAfter ?: "https://www.meta.ai/"
+        val fallbackUrl = targetUrlAfter ?: META_CHOOSER_AUTH_REDIRECT_URL
         onLog("Refreshing Meta login session ($fallbackUrl)...", false)
         if (targetUrlAfter == null || isMetaAccountChooserPage()) {
             wipeSessionAndCookies(loadStandbyAfterWipe = false, forceCookieWipe = multiProfileActive || allowSharedCookieWipe())
@@ -8747,7 +8799,24 @@ class WebViewAutomationEngine(
                   meta.includes('code') || meta.includes('otp') || meta.includes('digit');
               };
               var hasOtpInput = inputs.some(isOtpEl);
-              var hasEmailInput = inputs.some(function(el) { return (el.type || '').toLowerCase() !== 'password' && !isOtpEl(el); });
+              var isChatOrSearchEl = function(el) {
+                var role = (el.getAttribute('role') || '').toLowerCase();
+                var meta = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.placeholder || '')).toLowerCase();
+                if (role === 'searchbox' || role === 'combobox') return true;
+                return meta.includes('ask') || meta.includes('anything') || meta.includes('message') ||
+                  meta.includes('prompt') || meta.includes('chat') || meta.includes('search') || meta.includes('imagine');
+              };
+              var isAuthEmailEl = function(el) {
+                if ((el.type || '').toLowerCase() === 'password' || isOtpEl(el) || isChatOrSearchEl(el)) return false;
+                var tp = (el.type || '').toLowerCase();
+                var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+                var im = (el.getAttribute('inputmode') || '').toLowerCase();
+                var meta = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.placeholder || '')).toLowerCase();
+                if (tp === 'email' || ac === 'email' || ac === 'username' || im === 'email' ||
+                    meta.includes('email') || meta.includes('mobile') || meta.includes('phone')) return true;
+                return u.includes('auth.meta.com') || u.includes('/login');
+              };
+              var hasEmailInput = inputs.some(isAuthEmailEl);
               var hasFileInput = queryDeep('input[type="file"]').length > 0;
 
               var hasUploadBox = Array.from(document.querySelectorAll('button, [role="button"], label, a, div, span')).some(function(el) {
@@ -8761,8 +8830,10 @@ class WebViewAutomationEngine(
                 body.includes('verification selfie') || body.includes('upload your selfie') ||
                 body.includes('take a selfie') || body.includes('upload an image of yourself');
               var isMetaAiChatUi = u.includes('meta.ai') && !u.includes('auth.meta.com') && !u.includes('checkpoint') &&
-                (body.includes('where should we start') || body.includes('what can i do for you') || body.includes('ask meta ai') ||
-                  body.includes('message meta ai') || (body.includes('create images') && body.includes('learn and grow')));
+                (body.includes('where should we start') || body.includes('where do we start') || body.includes('what can i do for you') ||
+                  body.includes('ask meta ai') || body.includes('message meta ai') ||
+                  (body.includes('discover') && (body.includes('ask anything') || body.includes('take action'))) ||
+                  (body.includes('create images') && body.includes('learn and grow')));
               var isTerminalThanks = body.includes('thanks for submitting') || body.includes("we're reviewing") || body.includes("you're all set");
               var isMetaDomain = u.includes('meta.com') || u.includes('meta.ai') || u.includes('muse.ai') || u.includes('checkpoint');
               var isSelfie = !(isMetaAiChatUi && !hasSelfieText) &&
@@ -8826,7 +8897,18 @@ class WebViewAutomationEngine(
                   hasAnotherBtn ||
                   (hasContBtn && btnTexts.some(function(t) { return t.includes('another') || t.includes('create new account'); })));
               var hasContinueAs = !isChooser && body.includes('continue as ');
-              var hasEnterPwdInstead = body.includes('enter password instead') || body.includes('use password instead') || body.includes('log in with password');
+              var hasEnterPwdInstead = !hasPasswordInput && (
+                body.includes('enter password instead') ||
+                body.includes('use password instead') ||
+                body.includes('log in with password') ||
+                body.includes('sign in with password') ||
+                body.includes('log in using password') ||
+                body.includes('use your password') ||
+                btnTexts.some(function(t) {
+                  return t === 'use password' || t === 'enter password' || t === 'password' ||
+                    t.includes('password instead') || t.includes('with password') || t.includes('using password') || t.includes('use your password');
+                })
+              );
               var hasMobileOrEmail = body.includes('use mobile number or email') || body.includes('use phone number or email') || body.includes('use email address') || body.includes('continue with email');
               var isMetaAiUnauth = u.includes('meta.ai') && !u.includes('auth.meta.com') && hasBtnExact(['log in', 'login', 'sign in', 'log in or sign up']);
 
@@ -8849,9 +8931,10 @@ class WebViewAutomationEngine(
               var isAccountsCenter = u.includes('accountscenter.meta.com') && !u.includes('auth.meta.com') && !isSelfie && !isConfirmHuman && !isCaptchaActive && !hasPasswordInput;
               var hasChatUi = queryDeep('textarea, [contenteditable="true"], [role="textbox"]').some(isVis) ||
                 body.includes('ask meta ai') || body.includes('message meta ai') || body.includes('ask anything') ||
-                body.includes('where should we start') || body.includes('what can i do for you') ||
+                body.includes('where should we start') || body.includes('where do we start') || body.includes('what can i do for you') ||
+                body.includes('take action') || body.includes('connect your apps to meta ai') ||
                 body.includes('create images') || body.includes('learn and grow') || body.includes('analyze this') ||
-                body.includes('new chat') || body.includes('discover');
+                body.includes('new chat') || (body.includes('discover') && (body.includes('ask anything') || body.includes('take action')));
               var isMetaAiLoggedIn = u.includes('meta.ai') && !u.includes('auth.meta.com') && !isMetaAiUnauth &&
                 !isSelfie && !isConfirmHuman && !isCaptchaActive && !hasPasswordInput && !hasOtpInput && !hasEmailInput &&
                 !hasSaveInfo && !hasContinueAs && !hasMobileOrEmail && !hasEnterPwdInstead && !hasOtpOrLoginBlocker && hasChatUi;
@@ -8957,21 +9040,27 @@ class WebViewAutomationEngine(
         onStepChanged: (AutomationStep) -> Unit,
         onLog: (String, Boolean) -> Unit
     ) {
-        val loginEmail = ctx.email.ifBlank { ctx.initialHotmail }
+        val loginEmail = ctx.email
+            .ifBlank { ctx.savedSignupEmail }
+            .ifBlank { ctx.tempMailSwapEmail }
+            .ifBlank { ctx.museEmail }
+            .ifBlank { ctx.initialHotmail }
         if (loginEmail.isBlank()) {
             throw IllegalStateException("No account email stored for Meta re-login flow")
         }
 
         onStepChanged(AutomationStep.RELOGIN_CHECKPOINT)
+        var chooserRedirectCount = 0
         if (logOutFirst && isMetaAccountChooserPage()) {
-            logOutChooserAndOpenMetaLogin(logOutFromChooserFirst = true, targetUrlAfter = targetUrlAfter, onLog = onLog)
+            chooserRedirectCount++
+            redirectChooserToMetaAuth(clearSessionFirst = true, onLog = onLog)
         }
 
         var deadline = System.currentTimeMillis() + 90_000L
         var lastCheckboxTapMs = 0L
         var chooserClearCount = 0
         var saveFailCount = 0
-        val submitBtnTargets = listOf("Continue", "Log in", "Login", "Next", "Submit", "button[type=\"submit\"]")
+        val submitBtnTargets = listOf("Confirm", "Continue", "Log in", "Login", "Next", "Submit", "button[type=\"submit\"]")
 
         while (System.currentTimeMillis() < deadline) {
             checkNotStopped()
@@ -9047,11 +9136,17 @@ class WebViewAutomationEngine(
                 continue
             }
 
-            // Account chooser / "Continue" + "Use another profile" -> ALWAYS click Use another profile or open login link for email + password sign-in
+            // Account chooser / "Use another account" -> immediately redirect to Meta auth login URL; only click button as fallback
             if (st.optBoolean("isChooser")) {
+                if (chooserRedirectCount == 0) {
+                    chooserRedirectCount++
+                    redirectChooserToMetaAuth(clearSessionFirst = true, onLog = onLog)
+                    waitTick(140L)
+                    continue
+                }
                 val altAccountTargets = listOf(
-                    "Use another profile",
                     "Use another account",
+                    "Use another profile",
                     "Log in to another account",
                     "Log into another account",
                     "Continue with another account",
@@ -9062,7 +9157,7 @@ class WebViewAutomationEngine(
                 val altAccountBtn = waitForElement(altAccountTargets, 80L)
                 if (altAccountBtn != null && chooserClearCount < 2) {
                     chooserClearCount++
-                    onLog("Profile screen detected — clicking '$altAccountBtn' to log in with email & password...", false)
+                    onLog("Profile screen still visible — clicking '$altAccountBtn' to log in with email & password...", false)
                     val res = runCatching { clickElement(listOf(altAccountBtn) + altAccountTargets, 750L) }.getOrNull()
                     waitTick(180L)
                     if (isMetaAccountChooserPage() && res != null) {
@@ -9074,7 +9169,8 @@ class WebViewAutomationEngine(
                     continue
                 }
                 chooserClearCount = 0
-                logOutChooserAndOpenMetaLogin(logOutFromChooserFirst = true, targetUrlAfter = targetUrlAfter, onLog = onLog)
+                chooserRedirectCount++
+                redirectChooserToMetaAuth(clearSessionFirst = true, onLog = onLog)
                 waitTick(140L)
                 continue
             }
@@ -9219,13 +9315,32 @@ class WebViewAutomationEngine(
                 }
             }
 
-            // "Check your emails" -> "Enter password instead"
+            // "Check your emails" / OTP prompt -> "Use password" / "Enter password instead"
             if (st.optBoolean("hasEnterPwdInstead")) {
-                onLog("Clicking Enter password instead...", false)
-                val pwdInsteadTargets = listOf("Enter password instead", "Use password instead", "Log in with password")
+                onLog("Clicking Use password to sign in with password...", false)
+                val pwdInsteadTargets = listOf(
+                    "Use password",
+                    "Use password instead",
+                    "Enter password instead",
+                    "Enter password",
+                    "Log in with password",
+                    "Sign in with password",
+                    "Log in using password",
+                    "Use your password"
+                )
+                if (checkSpinnerBusy(pwdInsteadTargets)?.optBoolean("busy") == true) {
+                    waitWhileButtonOrDialogSpinning(pwdInsteadTargets, 4_000L) {
+                        waitForElement(listOf("input[type=\"password\"]"), 60L) != null
+                    }
+                    continue
+                }
                 val res = runCatching { clickElement(pwdInsteadTargets, 700L) }.getOrNull()
-                waitTick(80L)
-                if (waitForElement(pwdInsteadTargets, 40L) != null && res != null) {
+                waitTick(90L)
+                if (waitForElement(listOf("input[type=\"password\"]"), 45L) == null &&
+                    waitForElement(pwdInsteadTargets, 40L) != null &&
+                    checkSpinnerBusy(pwdInsteadTargets)?.optBoolean("busy") != true &&
+                    res != null
+                ) {
                     val fresh = measureElementCenter(pwdInsteadTargets)?.takeIf { it.optBoolean("ok") } ?: res
                     tapWebViewVerifiedTarget(fresh)
                 }
@@ -9233,14 +9348,27 @@ class WebViewAutomationEngine(
                 continue
             }
 
-            // "What's your mobile number or email address?" -> fill email + Continue
+            // "What's your mobile number or email address?" -> fill email + Continue/Confirm
             if (st.optBoolean("hasEmailInput")) {
-                onLog("Entering email ($loginEmail)...", false)
-                fillInput(EMAIL_INPUT_SELECTORS, loginEmail)
-                waitTick(35L)
+                val curEmailVal = getInputValueBySelectors(EMAIL_INPUT_SELECTORS).orEmpty().trim()
+                val alreadyFilled = curEmailVal.equals(loginEmail.trim(), ignoreCase = true)
+                if (alreadyFilled && checkSpinnerBusy(submitBtnTargets)?.optBoolean("busy") == true) {
+                    waitWhileButtonOrDialogSpinning(submitBtnTargets, 4_500L) {
+                        waitForElement(EMAIL_INPUT_SELECTORS, 50L) == null
+                    }
+                    continue
+                }
+                if (!alreadyFilled) {
+                    onLog("Entering email ($loginEmail)...", false)
+                    fillInput(EMAIL_INPUT_SELECTORS, loginEmail)
+                    waitTick(45L)
+                }
                 val clickRes = runCatching { clickElement(submitBtnTargets, 700L) }.getOrNull()
-                waitTick(85L)
-                if (waitForElement(EMAIL_INPUT_SELECTORS, 40L) != null && clickRes != null) {
+                waitTick(95L)
+                if (waitForElement(EMAIL_INPUT_SELECTORS, 40L) != null &&
+                    checkSpinnerBusy(submitBtnTargets)?.optBoolean("busy") != true &&
+                    clickRes != null
+                ) {
                     val fresh = measureElementCenter(submitBtnTargets)?.takeIf { it.optBoolean("ok") } ?: clickRes
                     tapWebViewVerifiedTarget(fresh)
                 }
@@ -9628,7 +9756,7 @@ class WebViewAutomationEngine(
             if (isVerificationSelfieScreen() ||
                 isConfirmHumanScreen() || isCaptchaChallengeActive() ||
                 isMetaAccountChooserPage() || isUnauthenticatedMetaAiHome() ||
-                waitForElement(listOf("Enter password instead", "Save your login info?"), 45L) != null
+                waitForElement(listOf("Use password", "Use password instead", "Enter password instead", "Log in with password", "Save your login info?"), 45L) != null
             ) {
                 onLog("Auth/checkpoint screen detected before OTP — resolving with account email...", false)
                 runReloginAndCheckpointFlow(
@@ -10575,7 +10703,7 @@ class WebViewAutomationEngine(
             }
 
             if (isMetaAccountChooserPage() || isUnauthenticatedMetaAiHome() ||
-                waitForElement(listOf("Continue as", "Save your login info?", "Enter password instead"), 55L) != null
+                waitForElement(listOf("Continue as", "Save your login info?", "Use password", "Use password instead", "Enter password instead", "Log in with password"), 55L) != null
             ) {
                 runReloginAndCheckpointFlow(
                     ctx = ctx,
@@ -11563,6 +11691,8 @@ class WebViewAutomationEngine(
                     "Use an authentication app",
                     "Enter this key"
                 )
+                val enterCodeTargets = listOf("Enter code", "Next", "Continue", "button[type=\"submit\"]")
+                var clipboardFallbackTried = false
                 val deadline = System.currentTimeMillis() + 55_000L
                 while (System.currentTimeMillis() < deadline) {
                     checkNotStopped()
@@ -11579,26 +11709,65 @@ class WebViewAutomationEngine(
                         continue
                     }
                     if (ctx.twoFactorKey.isNotBlank() && waitForElement(otpScreenTargets, 90L) != null) {
-                        waitTick(320L)
+                        waitTick(240L)
                         return
                     }
 
-                    val extracted = extract2FaSecretKeyFromDom()
-                    if (extracted != null) {
-                        ctx.twoFactorKey = extracted
-                        onLog("Extracted 2FA Secret Key: $extracted", false)
-                        waitTick(240L)
-                        runCatching {
-                            clickElement(listOf("Enter code", "Next", "Continue", "button[type=\"submit\"]"), 1_200L)
+                    if (ctx.twoFactorKey.isBlank()) {
+                        val extracted = extract2FaSecretKeyFromDom(allowClipboardClick = !clipboardFallbackTried)
+                        clipboardFallbackTried = true
+                        if (extracted != null) {
+                            ctx.twoFactorKey = extracted
+                            onLog("Extracted 2FA Secret Key: $extracted", false)
+                            waitTick(120L)
                         }
-                        waitTick(360L)
+                    }
+                    if (ctx.twoFactorKey.isNotBlank()) {
                         if (isConnectDeviceScreen()) {
                             handleConnectDeviceIfPresent(onLog)
                             return
                         }
-                        if (waitForElement(otpScreenTargets, 1_100L) != null) {
-                            waitTick(300L)
+                        if (waitForElement(otpScreenTargets, 90L) != null) {
+                            waitTick(220L)
                             return
+                        }
+                        dismissCopiedToClipboardToastIfPresent()
+                        waitTick(90L)
+                        if (checkSpinnerBusy(enterCodeTargets)?.optBoolean("busy") == true) {
+                            if (waitWhileButtonOrDialogSpinning(enterCodeTargets, 4_500L) {
+                                    isConnectDeviceScreen() || waitForElement(otpScreenTargets, 60L) != null
+                                }
+                            ) {
+                                if (isConnectDeviceScreen()) handleConnectDeviceIfPresent(onLog)
+                                return
+                            }
+                        }
+                        val enterRes = runCatching { clickElement(enterCodeTargets, 1_100L) }.getOrNull()
+                        waitTick(260L)
+                        if (isConnectDeviceScreen()) {
+                            handleConnectDeviceIfPresent(onLog)
+                            return
+                        }
+                        if (waitForElement(otpScreenTargets, 650L) != null) {
+                            waitTick(220L)
+                            return
+                        }
+                        if (enterRes != null &&
+                            waitForElement(listOf("Copy key", "Copy and enter 6-digit code", "Scan this QR code"), 60L) != null &&
+                            checkSpinnerBusy(enterCodeTargets)?.optBoolean("busy") != true
+                        ) {
+                            dismissCopiedToClipboardToastIfPresent()
+                            val fresh = measureElementCenter(enterCodeTargets)?.takeIf { it.optBoolean("ok") } ?: enterRes
+                            tapWebViewVerifiedTarget(fresh)
+                            waitTick(320L)
+                            if (isConnectDeviceScreen()) {
+                                handleConnectDeviceIfPresent(onLog)
+                                return
+                            }
+                            if (waitForElement(otpScreenTargets, 800L) != null) {
+                                waitTick(200L)
+                                return
+                            }
                         }
                         continue
                     }
@@ -11811,18 +11980,37 @@ class WebViewAutomationEngine(
                         continue
                     }
 
-                    // If on QR/Key screen, re-verify key (prefer longer key if DOM updated) and tap "Enter code" / "Next" calmly
+                    // If still on QR/Key screen, dismiss clipboard snackbar and tap "Enter code" / "Next" without re-clicking Copy key
                     if (waitForElement(listOf("Copy key", "Copy and enter 6-digit code", "Scan this QR code"), 70L) != null) {
                         codeScreenSettled = false
-                        val refreshed = extract2FaSecretKeyFromDom()
-                        if (refreshed != null && (refreshed != activeSecret && refreshed.length >= activeSecret.length)) {
-                            activeSecret = refreshed
-                            ctx.twoFactorKey = refreshed
-                            onLog("Refreshed 2FA Secret Key: $refreshed", false)
+                        if (activeSecret.isBlank()) {
+                            val refreshed = extract2FaSecretKeyFromDom(allowClipboardClick = false)
+                            if (refreshed != null) {
+                                activeSecret = refreshed
+                                ctx.twoFactorKey = refreshed
+                                onLog("Extracted 2FA Secret Key: $refreshed", false)
+                            }
                         }
-                        waitTick(220L)
-                        runCatching { clickElement(listOf("Enter code", "Next", "Continue", "button[type=\"submit\"]"), 1_000L) }
-                        waitTick(380L)
+                        dismissCopiedToClipboardToastIfPresent()
+                        waitTick(110L)
+                        val verifyEnterTargets = listOf("Enter code", "Next", "Continue", "button[type=\"submit\"]")
+                        if (checkSpinnerBusy(verifyEnterTargets)?.optBoolean("busy") == true) {
+                            waitWhileButtonOrDialogSpinning(verifyEnterTargets, 4_500L) {
+                                waitForElement(listOf("Copy key", "Copy and enter 6-digit code", "Scan this QR code"), 60L) == null
+                            }
+                            continue
+                        }
+                        val enterClick = runCatching { clickElement(verifyEnterTargets, 1_000L) }.getOrNull()
+                        waitTick(320L)
+                        if (enterClick != null &&
+                            waitForElement(listOf("Copy key", "Copy and enter 6-digit code", "Scan this QR code"), 60L) != null &&
+                            checkSpinnerBusy(verifyEnterTargets)?.optBoolean("busy") != true
+                        ) {
+                            dismissCopiedToClipboardToastIfPresent()
+                            val fresh = measureElementCenter(verifyEnterTargets)?.takeIf { it.optBoolean("ok") } ?: enterClick
+                            tapWebViewVerifiedTarget(fresh)
+                            waitTick(320L)
+                        }
                         continue
                     }
 
@@ -11853,7 +12041,7 @@ class WebViewAutomationEngine(
                                 }
                             }
                             waitTick(650L)
-                            val refreshed = extract2FaSecretKeyFromDom()
+                            val refreshed = extract2FaSecretKeyFromDom(allowClipboardClick = false)
                             if (refreshed != null && refreshed != activeSecret) {
                                 activeSecret = refreshed
                                 ctx.twoFactorKey = refreshed
@@ -12480,8 +12668,9 @@ class WebViewAutomationEngine(
                         waitTick(180L)
                         continue
                     }
-                    if (waitForElement(listOf("Enter password instead"), 75L) != null) {
-                        runCatching { clickElement(listOf("Enter password instead"), 800L) }
+                    val usePwdTargets = listOf("Use password", "Use password instead", "Enter password instead", "Log in with password")
+                    if (waitForElement(usePwdTargets, 75L) != null) {
+                        runCatching { clickElement(usePwdTargets, 800L) }
                         waitTick(100L)
                         continue
                     }
