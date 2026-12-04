@@ -344,6 +344,7 @@ class WebViewAutomationEngine(
         var museEmail: String = "",
         var museToken: String = "",
         var museOtpCompleted: Boolean = false,
+        var postMuseAuthLoginCompleted: Boolean = false,
         var waitlistHandled: Boolean = false,
         var preOtpMailIds: Set<String> = emptySet(),
         var preOtpSnapshotTaken: Boolean = false,
@@ -441,8 +442,12 @@ class WebViewAutomationEngine(
             if (hardBlockers.any { norm.contains(it) }) return false
 
             val hasPostOtpPrompt = norm.contains("where should we start") ||
+                norm.contains("what should we start") ||
                 norm.contains("what can i do for you") ||
-                norm.contains("where do we start")
+                norm.contains("where do we start") ||
+                norm.contains("what do we start") ||
+                norm.contains("what can we start") ||
+                norm.contains("what would you like to start")
             val hasChipRow = (norm.contains("create images") &&
                 (norm.contains("learn and grow") || norm.contains("analyze this"))) ||
                 (norm.contains("discover") && (norm.contains("ask anything") || norm.contains("take action")))
@@ -6322,6 +6327,7 @@ class WebViewAutomationEngine(
                 ctx.museEmail = ""
                 ctx.museToken = ""
                 ctx.museOtpCompleted = false
+                ctx.postMuseAuthLoginCompleted = false
                 hasCompletedMuseOtpInCycle = false
                 ctx.waitlistHandled = false
                 ctx.preOtpMailIds = emptySet()
@@ -6584,7 +6590,8 @@ class WebViewAutomationEngine(
                         when {
                             !action.isNetworkIssue && action.attempt >= 2 && wvLiveUrl != null && wvLiveUrl.contains("auth.meta.com", ignoreCase = true) ->
                                 wv.loadUrl(
-                                    if (shouldBlockReturnToMetaAi(hasCompletedMuseOtpInCycle)) "https://accountscenter.meta.com/"
+                                    if (currentAutomationStep == AutomationStep.JOIN_WAITLIST_CHECK) META_CHOOSER_AUTH_REDIRECT_URL
+                                    else if (shouldBlockReturnToMetaAi(hasCompletedMuseOtpInCycle)) "https://accountscenter.meta.com/"
                                     else "https://www.meta.ai/"
                                 )
                             wvLiveUrl != null -> wv.reload()
@@ -7773,8 +7780,11 @@ class WebViewAutomationEngine(
                   meta.includes('code') || meta.includes('otp') || meta.includes('verification') || meta.includes('digit');
               });
               var hasPostOtpPrompt = body.includes('where should we start') ||
+                body.includes('what should we start') ||
                 body.includes('what can i do for you') ||
-                body.includes('where do we start');
+                body.includes('where do we start') ||
+                body.includes('what do we start') ||
+                body.includes('what can we start');
               var hasChipRow = body.includes('create images') && (body.includes('learn and grow') || body.includes('analyze this'));
               var hasComposer = queryDeep('textarea, [contenteditable="true"], [role="textbox"]').some(isVis);
               var isMetaAiHome = u.includes('meta.ai') && !u.includes('auth.meta.com') && !u.includes('checkpoint') &&
@@ -7950,8 +7960,11 @@ class WebViewAutomationEngine(
               if (u.includes('auth.meta.com') || u.includes('checkpoint')) return JSON.stringify({ loggedIn: false });
 
               var hasPostOtpPrompt = body.includes('where should we start') ||
+                body.includes('what should we start') ||
                 body.includes('what can i do for you') ||
-                body.includes('where do we start');
+                body.includes('where do we start') ||
+                body.includes('what do we start') ||
+                body.includes('what can we start');
               var hasChipRow = (body.includes('create images') && (body.includes('learn and grow') || body.includes('analyze this'))) ||
                 (body.includes('discover') && (body.includes('ask anything') || body.includes('take action')));
               var hasComposer = queryDeep('textarea, [contenteditable="true"], [role="textbox"]').some(isVis);
@@ -8034,7 +8047,7 @@ class WebViewAutomationEngine(
               var u = (window.location.href || '').toLowerCase();
               if (!u.includes('meta.ai') || u.includes('auth.meta.com')) return JSON.stringify({ matched: false });
               var body = ((document.body && document.body.innerText) || '').replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').toLowerCase();
-              var blockers = ['enter your code', 'enter confirmation code', 'check your email', 'we sent a code', 'confirm your account', 'edit mobile number', 'confirm that you', 'where should we start', 'what can i do for you'];
+              var blockers = ['enter your code', 'enter confirmation code', 'check your email', 'we sent a code', 'confirm your account', 'edit mobile number', 'confirm that you', 'where should we start', 'what should we start', 'what do we start', 'what can i do for you'];
               if (blockers.some(function(p) { return body.includes(p); })) return JSON.stringify({ matched: false });
               var isVis = function(el) {
                 if (!el || !el.isConnected) return false;
@@ -8394,7 +8407,7 @@ class WebViewAutomationEngine(
                 body.includes('take a selfie') ||
                 body.includes('upload an image of yourself');
               var isMetaAiChatUi = u.includes('meta.ai') && !u.includes('auth.meta.com') && !u.includes('checkpoint') &&
-                (body.includes('where should we start') || body.includes('what can i do for you') || body.includes('ask meta ai') ||
+                (body.includes('where should we start') || body.includes('what should we start') || body.includes('where do we start') || body.includes('what do we start') || body.includes('what can i do for you') || body.includes('ask meta ai') ||
                   body.includes('message meta ai') || (body.includes('create images') && body.includes('learn and grow')));
               if (isMetaAiChatUi && !hasSelfieText) {
                 return JSON.stringify({ matched: false });
@@ -8659,8 +8672,8 @@ class WebViewAutomationEngine(
         while (System.currentTimeMillis() < doneWaitDeadline) {
             checkNotStopped()
             if (isPageLoading) waitForLoadingToFinish(1_500L)
-            val finishTargets = if (shouldBlockReturnToMetaAi(hasCompletedMuseOtpInCycle)) {
-                listOf("Done", "OK", "Close")
+            val finishTargets = if (currentAutomationStep == AutomationStep.OPEN_2FA_URL) {
+                listOf("Done", "OK", "Close", "Back to Meta AI", "Continue to Meta AI")
             } else {
                 listOf("Back to Meta AI", "Continue to Meta AI", "Done", "OK", "Close")
             }
@@ -8780,7 +8793,7 @@ class WebViewAutomationEngine(
                 return out;
               };
 
-              var btns = Array.from(document.querySelectorAll('a, button, [role="button"], input[type="submit"], input[type="button"]')).filter(isVis);
+              var btns = queryDeep('a, button, [role="button"], input[type="submit"], input[type="button"]').filter(isVis);
               var btnTexts = btns.map(function(b) {
                 return (b.innerText || b.textContent || b.value || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().toLowerCase();
               });
@@ -8830,7 +8843,7 @@ class WebViewAutomationEngine(
                 body.includes('verification selfie') || body.includes('upload your selfie') ||
                 body.includes('take a selfie') || body.includes('upload an image of yourself');
               var isMetaAiChatUi = u.includes('meta.ai') && !u.includes('auth.meta.com') && !u.includes('checkpoint') &&
-                (body.includes('where should we start') || body.includes('where do we start') || body.includes('what can i do for you') ||
+                (body.includes('where should we start') || body.includes('what should we start') || body.includes('where do we start') || body.includes('what do we start') || body.includes('what can i do for you') ||
                   body.includes('ask meta ai') || body.includes('message meta ai') ||
                   (body.includes('discover') && (body.includes('ask anything') || body.includes('take action'))) ||
                   (body.includes('create images') && body.includes('learn and grow')));
@@ -8897,19 +8910,20 @@ class WebViewAutomationEngine(
                   hasAnotherBtn ||
                   (hasContBtn && btnTexts.some(function(t) { return t.includes('another') || t.includes('create new account'); })));
               var hasContinueAs = !isChooser && body.includes('continue as ');
-              var hasEnterPwdInstead = !hasPasswordInput && (
+              var hasEnterPwdInstead = !hasPasswordInput && !isMetaAiChatUi && (
                 body.includes('enter password instead') ||
                 body.includes('use password instead') ||
                 body.includes('log in with password') ||
                 body.includes('sign in with password') ||
                 body.includes('log in using password') ||
                 body.includes('use your password') ||
+                (hasOtpInput && body.includes('use password')) ||
                 btnTexts.some(function(t) {
                   return t === 'use password' || t === 'enter password' || t === 'password' ||
                     t.includes('password instead') || t.includes('with password') || t.includes('using password') || t.includes('use your password');
                 })
               );
-              var hasMobileOrEmail = body.includes('use mobile number or email') || body.includes('use phone number or email') || body.includes('use email address') || body.includes('continue with email');
+              var hasMobileOrEmail = body.includes('use mobile number or email') || body.includes('use phone number or email') || body.includes('use phone or email') || body.includes('use email address') || body.includes('continue with email');
               var isMetaAiUnauth = u.includes('meta.ai') && !u.includes('auth.meta.com') && hasBtnExact(['log in', 'login', 'sign in', 'log in or sign up']);
 
               var hasOtpOrLoginBlocker = [
@@ -8931,7 +8945,7 @@ class WebViewAutomationEngine(
               var isAccountsCenter = u.includes('accountscenter.meta.com') && !u.includes('auth.meta.com') && !isSelfie && !isConfirmHuman && !isCaptchaActive && !hasPasswordInput;
               var hasChatUi = queryDeep('textarea, [contenteditable="true"], [role="textbox"]').some(isVis) ||
                 body.includes('ask meta ai') || body.includes('message meta ai') || body.includes('ask anything') ||
-                body.includes('where should we start') || body.includes('where do we start') || body.includes('what can i do for you') ||
+                body.includes('where should we start') || body.includes('what should we start') || body.includes('where do we start') || body.includes('what do we start') || body.includes('what can i do for you') ||
                 body.includes('take action') || body.includes('connect your apps to meta ai') ||
                 body.includes('create images') || body.includes('learn and grow') || body.includes('analyze this') ||
                 body.includes('new chat') || (body.includes('discover') && (body.includes('ask anything') || body.includes('take action')));
@@ -9040,18 +9054,22 @@ class WebViewAutomationEngine(
         onStepChanged: (AutomationStep) -> Unit,
         onLog: (String, Boolean) -> Unit
     ) {
-        val loginEmail = ctx.email
-            .ifBlank { ctx.savedSignupEmail }
-            .ifBlank { ctx.tempMailSwapEmail }
-            .ifBlank { ctx.museEmail }
-            .ifBlank { ctx.initialHotmail }
+        val loginEmail = if (ctx.museOtpCompleted && ctx.museEmail.isNotBlank()) {
+            ctx.museEmail
+        } else {
+            ctx.museEmail
+                .ifBlank { ctx.tempMailSwapEmail }
+                .ifBlank { ctx.savedSignupEmail }
+                .ifBlank { ctx.email }
+                .ifBlank { ctx.initialHotmail }
+        }
         if (loginEmail.isBlank()) {
             throw IllegalStateException("No account email stored for Meta re-login flow")
         }
 
         onStepChanged(AutomationStep.RELOGIN_CHECKPOINT)
-        var chooserRedirectCount = 0
-        if (logOutFirst && isMetaAccountChooserPage()) {
+        var chooserRedirectCount = if (getWebViewUrl().contains("ab44b0da-91b7-4a80-9428-fe5f9dcd04db")) 1 else 0
+        if (logOutFirst && isMetaAccountChooserPage() && chooserRedirectCount == 0) {
             chooserRedirectCount++
             redirectChooserToMetaAuth(clearSessionFirst = true, onLog = onLog)
         }
@@ -9218,20 +9236,20 @@ class WebViewAutomationEngine(
                 continue
             }
 
-            // Post-selfie confirmation prompts ("Thanks for submitting", "Done", "OK")
+            // Post-selfie confirmation prompts ("Thanks for submitting", "Done", "OK", "Back to Meta AI")
             if (st.optBoolean("isPostSelfieDone")) {
-                if (targetUrlAfter != null || shouldBlockReturnToMetaAi(hasCompletedMuseOtpInCycle)) {
+                if (targetUrlAfter != null) {
                     val safeDone = waitForElement(listOf("Done", "OK", "Close"), 70L)
                     if (safeDone != null) {
                         runCatching { clickElement(listOf(safeDone), 650L) }
                         waitTick(65L)
-                    } else if (targetUrlAfter != null) {
+                    } else {
                         openAccountsCenterFromMetaQuestIfNeeded(targetUrlAfter, onLog)
                         return
                     }
                     continue
                 }
-                runCatching { clickElement(listOf("Back to Meta AI", "Continue to Meta AI", "Done", "OK"), 650L) }
+                runCatching { clickElement(listOf("Back to Meta AI", "Continue to Meta AI", "Done", "OK", "Close"), 650L) }
                 waitTick(65L)
                 continue
             }
@@ -9423,7 +9441,7 @@ class WebViewAutomationEngine(
             }
             return
         }
-        if (!isMetaLoggedInWithoutOtp() && !isEditEmailInputVisible() && !isMetaOtpInputPresent()) {
+        if (!isMetaLoggedInWithoutOtp(allowPostOtpChatPhrases = true) && !isEditEmailInputVisible() && !isMetaOtpInputPresent()) {
             throw IllegalStateException("Meta re-login flow timed out")
         }
     }
@@ -10026,9 +10044,13 @@ class WebViewAutomationEngine(
                     (curMuseUrl.contains("meta.ai") || curMuseUrl.contains("meta.com"))
                 ) {
                     waitForMusePostOtpVideoAndLoadToSettle(onStepChanged, onLog)
+                    if (ctx.museEmail.isNotBlank()) {
+                        ctx.savedSignupEmail = ctx.museEmail
+                        ctx.email = ctx.museEmail
+                    }
                     ctx.museOtpCompleted = true
                     hasCompletedMuseOtpInCycle = true
-                    onLog("Muse AI OTP completed — moving cleanly into Accounts Center for number, 2FA & mail delete...", false)
+                    onLog("Muse AI OTP completed — opening Meta auth login link...", false)
                     return
                 }
                 if (curMuseUrl.startsWith("http")) {
@@ -10043,9 +10065,13 @@ class WebViewAutomationEngine(
                 (hasSignOut || (!hasAuthTrigger && lastOtpEntered.isNotBlank()))
             ) {
                 waitForMusePostOtpVideoAndLoadToSettle(onStepChanged, onLog)
+                if (ctx.museEmail.isNotBlank()) {
+                    ctx.savedSignupEmail = ctx.museEmail
+                    ctx.email = ctx.museEmail
+                }
                 ctx.museOtpCompleted = true
                 hasCompletedMuseOtpInCycle = true
-                onLog("Muse AI OTP verification confirmed — advancing directly into account setup.", false)
+                onLog("Muse AI OTP verification confirmed — opening Meta auth login link...", false)
                 return
             }
 
@@ -10331,9 +10357,13 @@ class WebViewAutomationEngine(
                     val nowUrl = getWebViewUrl().lowercase()
                     if (nowUrl.contains("meta.ai") || nowUrl.contains("meta.com")) {
                         waitForMusePostOtpVideoAndLoadToSettle(onStepChanged, onLog)
+                        if (ctx.museEmail.isNotBlank()) {
+                            ctx.savedSignupEmail = ctx.museEmail
+                            ctx.email = ctx.museEmail
+                        }
                         ctx.museOtpCompleted = true
                         hasCompletedMuseOtpInCycle = true
-                        onLog("Muse AI OTP confirmed — advancing directly to Accounts Center...", false)
+                        onLog("Muse AI OTP confirmed — opening Meta auth login link...", false)
                         return
                     }
                     navigateAndWait(museUrl, 220L)
@@ -10513,9 +10543,13 @@ class WebViewAutomationEngine(
                 }
                 if (!stillOtpVisible && !otpErrorNow && !isCaptchaChallengeActive() && !isConfirmHumanScreen()) {
                     waitForMusePostOtpVideoAndLoadToSettle(onStepChanged, onLog)
+                    if (ctx.museEmail.isNotBlank()) {
+                        ctx.savedSignupEmail = ctx.museEmail
+                        ctx.email = ctx.museEmail
+                    }
                     ctx.museOtpCompleted = true
                     hasCompletedMuseOtpInCycle = true
-                    onLog("Muse AI OTP & post-OTP transition settled — opening Accounts Center cleanly.", false)
+                    onLog("Muse AI OTP & post-OTP transition settled — opening Meta auth login link.", false)
                     return
                 }
                 continue
@@ -10580,6 +10614,38 @@ class WebViewAutomationEngine(
         }
     }
 
+    private suspend fun performPostMuseAuthLoginIfNeeded(
+        ctx: CycleContext,
+        onStepChanged: (AutomationStep) -> Unit,
+        onLog: (String, Boolean) -> Unit
+    ): Boolean {
+        if (!(ctx.museOtpCompleted || hasCompletedMuseOtpInCycle) || ctx.postMuseAuthLoginCompleted) {
+            return false
+        }
+        val loginMail = ctx.museEmail.ifBlank { ctx.savedSignupEmail }.ifBlank { ctx.tempMailSwapEmail }.ifBlank { ctx.email }
+        onLog("Muse AI OTP confirmed — opening direct Meta auth link to log in with $loginMail & password...", false)
+        wipeSessionAndCookies(loadStandbyAfterWipe = false, forceCookieWipe = multiProfileActive || allowSharedCookieWipe())
+        navigateAndWait(META_CHOOSER_AUTH_REDIRECT_URL, 25L)
+        runReloginAndCheckpointFlow(
+            ctx = ctx,
+            logOutFirst = false,
+            targetUrlAfter = null,
+            onStepChanged = onStepChanged,
+            onLog = onLog
+        )
+        ctx.postMuseAuthLoginCompleted = true
+        onStepChanged(AutomationStep.JOIN_WAITLIST_CHECK)
+        if (isMetaLoggedInWithoutOtp(allowPostOtpChatPhrases = true) ||
+            getWebViewUrl().contains("accountscenter.meta.com", ignoreCase = true)
+        ) {
+            ctx.waitlistHandled = true
+            consecutiveOopsErrors = 0
+            onLog("Meta AI home ('Where/What should we start?') active — starting Stage 1 (Number Add) -> Auth App 2FA -> Mail Delete...", false)
+            return true
+        }
+        return false
+    }
+
     private suspend fun runJoinWaitlistCheckStep(
         ctx: CycleContext,
         onStepChanged: (AutomationStep) -> Unit,
@@ -10587,21 +10653,9 @@ class WebViewAutomationEngine(
     ) {
         if (ctx.waitlistHandled) return
 
-        // Step 3 rule: once Muse AI OTP completes, NEVER redirect back to meta.ai.
-        // Instead settle any post-OTP Human Verification / Captcha / Selfie here and jump straight to Accounts Center.
-        if (shouldBlockReturnToMetaAi(ctx.museOtpCompleted || hasCompletedMuseOtpInCycle)) {
-            onLog("Muse AI OTP finished — handling post-OTP verification & proceeding directly to Accounts Center (skipping meta.ai)...", false)
-            val verifySettleDeadline = System.currentTimeMillis() + 3_000L
-            while (System.currentTimeMillis() < verifySettleDeadline) {
-                checkNotStopped()
-                if (handleHumanVerificationAndCaptcha(AutomationStep.JOIN_WAITLIST_CHECK, onStepChanged, onLog)) {
-                    waitTick(220L)
-                    continue
-                }
-                waitTick(160L)
-            }
-            ctx.waitlistHandled = true
-            consecutiveOopsErrors = 0
+        // Step 1 post-Muse OTP rule: open the specific Meta OAuth login URL, sign in with Muse-confirmed email + password ("Use password" if OTP shows),
+        // let extension solve captcha + upload selfie if prompted, and once "Where/What should we start?" Meta AI home appears, start Number Add -> 2FA -> Mail Delete.
+        if (performPostMuseAuthLoginIfNeeded(ctx, onStepChanged, onLog)) {
             return
         }
 
@@ -10661,6 +10715,7 @@ class WebViewAutomationEngine(
                 runMetaOtpStep(ctx, onStepChanged, onLog)
                 if (ctx.metaOtpRequested && !ctx.museOtpCompleted) {
                     runMuseOtpRedirectStep(ctx, onStepChanged, onLog)
+                    if (performPostMuseAuthLoginIfNeeded(ctx, onStepChanged, onLog)) return
                     ctx.waitlistHandled = true
                     consecutiveOopsErrors = 0
                     return
@@ -10673,6 +10728,7 @@ class WebViewAutomationEngine(
                 onLog("Meta AI OTP detected — redirecting to Muse AI instead (skipping Meta OTP entry)...", false)
                 ctx.metaOtpRequested = true
                 runMuseOtpRedirectStep(ctx, onStepChanged, onLog)
+                if (performPostMuseAuthLoginIfNeeded(ctx, onStepChanged, onLog)) return
                 ctx.waitlistHandled = true
                 consecutiveOopsErrors = 0
                 return

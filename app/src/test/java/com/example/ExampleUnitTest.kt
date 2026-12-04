@@ -666,8 +666,15 @@ class ExampleUnitTest {
         assertEquals(
             AutomationFlowState.META_LOGGED_IN,
             WebViewStateDetector.classifyAutomationFlowState(
+                url = "https://www.meta.ai/",
+                lowerBody = "what should we start? ask meta ai..."
+            )
+        )
+        assertEquals(
+            AutomationFlowState.META_LOGGED_IN,
+            WebViewStateDetector.classifyAutomationFlowState(
                 url = "https://meta.ai/",
-                lowerBody = "discover ask anything take action"
+                lowerBody = "what do we start? discover ask anything take action"
             )
         )
 
