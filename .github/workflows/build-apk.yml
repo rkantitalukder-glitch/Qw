@@ -2,7 +2,6 @@ name: Build AutoTask APK
 
 on:
   push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
@@ -99,10 +98,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk AutoTask-debug.apk
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
           if gh release view latest-apk >/dev/null 2>&1; then
             gh release upload latest-apk AutoTask-debug.apk --clobber
+            gh release edit latest-apk \
+              --title "AutoTask APK ($SHORT_SHA)" \
+              --notes "Automated debug APK built at $BUILD_TIME (commit $SHORT_SHA)."
           else
             gh release create latest-apk AutoTask-debug.apk \
-              --title "AutoTask APK (Latest)" \
-              --notes "Automated debug APK signed with Firebase SHA-1."
+              --title "AutoTask APK ($SHORT_SHA)" \
+              --notes "Automated debug APK built at $BUILD_TIME (commit $SHORT_SHA)."
           fi
